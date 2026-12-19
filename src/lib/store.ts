@@ -33,6 +33,9 @@ export async function addHandle(id: string, name: string, handle: string) {
   if (!db.data[id]) {
     db.data[id] = { name, handle };
     await db.write();
+  } else {
+    db.data[id]["handle"] = handle;
+    await db.write();
   }
 }
 

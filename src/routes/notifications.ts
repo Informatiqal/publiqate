@@ -1,7 +1,13 @@
+import { readFileSync } from "fs";
+import { randomUUID } from "node:crypto";
 import querystring from "node:querystring";
+import winston from "winston";
 import WebSocket from "ws";
-import express, { NextFunction, Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
+import express, { NextFunction, Request, Response } from "express";
+import * as enigma from "enigma.js";
+import { QlikRepoApi } from "qlik-repo-api";
+import { docMixin } from "enigma-mixin";
 import {
   Plugin,
   Notification,
@@ -15,9 +21,6 @@ import {
   DataAlertBookmarkApply,
   DataAlertListCondition,
 } from "../interfaces/interfaces";
-import { QlikRepoApi } from "qlik-repo-api";
-import * as enigma from "enigma.js";
-import { docMixin } from "enigma-mixin";
 import * as enigmaSchema from "enigma.js/schemas/12.1657.0.json" assert { type: "json" };
 
 import {
@@ -30,11 +33,8 @@ import {
 import * as httpPlugin from "../plugins/http";
 import * as echoPlugin from "../plugins/echo";
 import * as fileStorage from "../plugins/fileStorage";
-import winston from "winston";
 import { App } from "qlik-repo-api/dist/App";
-import { readFileSync } from "fs";
 import { GeneralConfig, GeneralConfig15 } from "../interfaces/general";
-import { randomUUID } from "node:crypto";
 
 let configGeneral = {} as GeneralConfig;
 let configNotifications = {} as { [k: string]: Notification };
@@ -68,11 +68,6 @@ function checkWhitelisting(req: Request, res: Response, next: NextFunction) {
   };
 
   const notification = configNotifications[notificationId];
-  notification.options = {
-    ...defaultNotificationOptions,
-    ...configGeneral.notifications,
-    ...notification.options,
-  };
 
   if (!notification) {
     if (
@@ -90,6 +85,12 @@ function checkWhitelisting(req: Request, res: Response, next: NextFunction) {
       res.status(404).send();
     } catch (e) {}
   } else {
+    notification.options = {
+      ...defaultNotificationOptions,
+      ...configGeneral.notifications,
+      ...notification.options,
+    };
+
     if (notification.options.enabled == false) {
       // if the notification is not found then ignore it
       logger.debug(
@@ -97,7 +98,7 @@ function checkWhitelisting(req: Request, res: Response, next: NextFunction) {
       );
 
       try {
-        res.status(404).send();
+        res.status(400).send();
       } catch (e) {}
     } else {
       req["publiqateNotification"] = notification;
@@ -155,6 +156,9 @@ function initRoutes() {
     async (req: Request, _: Response) => {
       // const notificationId = querystring.unescape(req.params["notificationId"]);
       const notification = req["publiqateNotification"] as NotificationRepo;
+      logger.debug(
+        `Received notification with ID: "${notification.nameOriginal}"`,
+      );
 
       if (Object.keys(req.body).length == 0) {
         logger.info(
@@ -204,7 +208,7 @@ export async function initNotifications(
   // qlikHost: string,
   generalConfig: GeneralConfig,
   isReload: boolean,
-  builtInPLugins: GeneralConfig15,
+  builtInPlugins: GeneralConfig15,
 ) {
   configNotifications = notifications;
   repoClient = apiClient;
@@ -220,14 +224,14 @@ export async function initNotifications(
   pluginLoggers = {};
   plugins = {};
 
-  await loadPlugins(builtInPLugins);
+  await loadPlugins(builtInPlugins);
 
   if (isReload == false) initRoutes();
 }
 
-function loadBuiltinPlugins(builtInPLugins: GeneralConfig15) {
+function loadBuiltinPlugins(builtInPlugins: GeneralConfig15) {
   // http plugin
-  if (builtInPLugins.http == true) {
+  if (builtInPlugins.http == true) {
     const httpLogLevel = logLevels["http"] || logLevels.plugins;
     pluginLoggers["http"] = createPluginLogger("http", httpLogLevel);
     plugins["http"] = httpPlugin.implementation;
@@ -240,7 +244,7 @@ function loadBuiltinPlugins(builtInPLugins: GeneralConfig15) {
   }
 
   // echo plugin
-  if (builtInPLugins.echo == true) {
+  if (builtInPlugins.echo == true) {
     const echoLogLevel = logLevels["echo"] || logLevels.plugins;
     pluginLoggers["echo"] = createPluginLogger("echo", echoLogLevel);
     plugins["echo"] = echoPlugin.implementation;
@@ -253,7 +257,7 @@ function loadBuiltinPlugins(builtInPLugins: GeneralConfig15) {
   }
 
   // file store plugin
-  if (builtInPLugins.file == true) {
+  if (builtInPlugins.file == true) {
     const fileLogLevel = logLevels["file"] || logLevels.plugins;
     pluginLoggers["file"] = createPluginLogger("file", fileLogLevel);
     plugins["file"] = fileStorage.implementation;
@@ -266,8 +270,8 @@ function loadBuiltinPlugins(builtInPLugins: GeneralConfig15) {
   }
 }
 
-async function loadPlugins(builtInPLugins: GeneralConfig15) {
-  loadBuiltinPlugins(builtInPLugins);
+async function loadPlugins(builtInPlugins: GeneralConfig15) {
+  loadBuiltinPlugins(builtInPlugins);
 
   if (pluginsConfig && pluginsConfig.length > 0) {
     await Promise.all(

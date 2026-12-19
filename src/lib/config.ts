@@ -1,6 +1,6 @@
 import { varLoader } from "@informatiqal/variables-loader";
 import fs from "fs";
-import yaml from "js-yaml";
+import { load as yamlLoad } from "js-yaml";
 import ajvErrors from "ajv-errors";
 import Ajv, { ValidateFunction } from "ajv";
 
@@ -137,7 +137,7 @@ export async function loadConfig(log: Logger) {
 export async function readAndParseConfigs() {
   if (!fs.existsSync(".\\configs\\general.yaml")) {
     isConfigValid = false;
-    logger.error("configs\\general.yaml not found");
+    logger.error(".\\configs\\general.yaml not found");
   }
 
   if (!fs.existsSync(".\\configs\\qlik.yaml")) {
@@ -196,7 +196,7 @@ async function loadConfigFile<T>(configType: string): Promise<{
   valid: boolean;
 }> {
   const configRaw = fs.readFileSync(`./configs/${configType}.yaml`).toString();
-  const config = yaml.load(configRaw) as T;
+  const config = yamlLoad(configRaw) as T;
   const configSchema = JSON.parse(
     fs.readFileSync(`./schemas/${configType}.json`).toString(),
   );
