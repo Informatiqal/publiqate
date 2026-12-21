@@ -135,5 +135,5 @@
       }
     }
   },
-  "required": ["port", "uri", "admin"]
+  "required": ["port", "uri"]
 }

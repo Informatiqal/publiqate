@@ -6,6 +6,7 @@ import winston from "winston";
 import { NotificationsConfig1, NotificationsConfig2 } from "./notifications";
 import { GeneralConfig } from "./general";
 import { QlikConfig } from "./qlik";
+import { QlikRepoApi } from "qlik-repo-api";
 
 export type NotificationObjectTypeExt = NotificationObjectType | "DataAlert";
 
@@ -177,7 +178,7 @@ export interface Plugin {
   implementation: (
     c: any,
     d: NotificationData,
-    logger: winston.Logger
+    logger: winston.Logger,
   ) => Promise<any>;
 }
 
@@ -189,4 +190,20 @@ export interface Callback {
         headers?: string[];
       }
     | any;
+}
+
+export interface RepoClients {
+  [k: string]: QlikRepoApi.client;
+}
+
+export interface PluginLogger {
+  [k: string]: winston.Logger;
+}
+
+export interface Plugins {
+  [k: string]: (
+    c: any,
+    d: NotificationData,
+    logger: winston.Logger,
+  ) => Promise<any>;
 }

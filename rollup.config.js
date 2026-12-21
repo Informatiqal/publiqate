@@ -27,11 +27,16 @@ export default {
       targets: "dist/*",
     }),
     typescript(),
-    replace({
-      __NAME: pkg.name,
-      __VERSION: pkg.version,
-      __DESCRIPTION: pkg.description,
-    }),
+    replace(
+      {
+        preventAssignment: true,
+      },
+      {
+        __NAME: pkg.name,
+        __VERSION: pkg.version,
+        __DESCRIPTION: pkg.description,
+      },
+    ),
     copy({
       targets: [
         { src: "config-example.yaml", dest: "dist", rename: "config.yaml" },

@@ -1,11 +1,11 @@
 import { varLoader } from "@informatiqal/variables-loader";
-import fs from "fs";
+import fs, { existsSync } from "fs";
 import { load as yamlLoad } from "js-yaml";
 import ajvErrors from "ajv-errors";
 import Ajv, { ValidateFunction } from "ajv";
 
 import { Config, Notifications } from "../interfaces/interfaces";
-import { Logger } from "winston";
+import { config, Logger } from "winston";
 import { QlikConfig } from "../interfaces/qlik";
 import { GeneralConfig, GeneralConfig30 } from "../interfaces/general";
 
@@ -19,15 +19,32 @@ const ajv = new Ajv({
 });
 
 ajvErrors(ajv);
-let isConfigValid = true;
+// let isConfigValid = true;
 
-export async function loadConfig(log: Logger) {
+export async function loadConfig(
+  log: Logger,
+  configsFolder: string,
+): Promise<{ isConfigValid: boolean; configDetails: Config }> {
   logger = log;
+  let isConfigValid = true;
 
-  const configs = await readAndParseConfigs();
-  if (!isConfigValid) return { isConfigValid, configDetail: {} as Config };
+  if (!existsSync(configsFolder)) {
+    logger.crit(`Config folder not found: ${configsFolder}`);
+    return { isConfigValid: false, configDetails: {} as Config };
+  }
 
-  checkMissingEnvironment(configs.qlik.config, configs.notifications.config);
+  isConfigValid = checkConfigFilesArePresent(configsFolder);
+  if (!isConfigValid) return { isConfigValid, configDetails: {} as Config };
+
+  const configs = await readAndParseConfigs(configsFolder);
+  if (!configs.qlik && !configs.general && !configs.notifications)
+    return { isConfigValid: false, configDetails: {} as Config };
+
+  isConfigValid = checkMissingEnvironment(
+    configs.qlik.config,
+    configs.notifications.config,
+  );
+  if (!isConfigValid) return { isConfigValid, configDetails: {} as Config };
 
   configs.notifications.config = setNotificationsDefaultOptions(
     configs.notifications.config,
@@ -41,7 +58,8 @@ export async function loadConfig(log: Logger) {
     },
   );
 
-  checkDuplicateNotificationNames(configs.notifications.config);
+  isConfigValid = checkDuplicateNotificationNames(configs.notifications.config);
+  if (!isConfigValid) return { isConfigValid, configDetails: {} as Config };
 
   configs.notifications.config = removeDisabledNotifications(
     configs.notifications.config,
@@ -62,8 +80,8 @@ export async function loadConfig(log: Logger) {
   });
 
   // fullRawConfig = replaceSpecialVariables(fullRawConfig);
-
   let finalConfig = {} as Config;
+
   if (configs.general.config.vars) {
     let varsFiles: string[] = [];
 
@@ -73,83 +91,46 @@ export async function loadConfig(log: Logger) {
       varsFiles = configs.general.config.vars;
     }
 
-    varsFiles.map((v) => {
-      if (!fs.existsSync(v)) {
-        const index = varsFiles.findIndex((e) => e == v);
-        if (index > -1) varsFiles.splice(index, 1);
-        logger.error(
-          `Variables files specified but do not exists: ${v}. Skipping it.`,
-        );
-        // return { isConfigValid: false, configDetails: {} as Config };
-      }
-    });
+    isConfigValid = checkVariablesFilesExists(varsFiles);
+    if (!isConfigValid) return { isConfigValid, configDetails: {} as Config };
 
-    const configVariables = fullRawConfig
-      .match(/(?<!\$)(\${)(.*?)(?=})/g)
-      .map((v) => v.substring(2));
+    const replacedContent = replaceConfigVariables(fullRawConfig, varsFiles);
+    if (!replacedContent)
+      return { isConfigValid: false, configDetails: {} as Config };
 
-    let varValues = {};
-    let varMissing = [];
-
-    // load all variable files
-    varsFiles.map((v) => {
-      const a = varLoader({
-        sources: {
-          file: v,
-        },
-        ignore: ["TODAY", "GUID", "NOW", "NOW_SPLIT", "RANDOM"],
-        variables: configVariables,
-      });
-
-      varValues = { ...varValues, ...a.values };
-      Object.keys(a.values).map((v) => {
-        if (varMissing.includes(v)) {
-          const index = varMissing.findIndex((e) => e == v);
-          if (index > -1) varMissing.splice(index, 1);
-        }
-      });
-    });
-
-    if (varMissing.length > 0) {
-      isConfigValid = false;
-      logger.error(
-        `Missing variable(s) value: ${varMissing.map((v) => v).join(", ")}`,
-      );
-
-      return { isConfigValid, configDetails: {} as Config };
-    }
-
-    fullRawConfig = replaceVariables(fullRawConfig, varValues)
-      .replace(/\\\\/g, "/")
-      .replace(/\\/g, "/");
-    finalConfig = JSON.parse(fullRawConfig);
-    let n = {};
-    // configs.notifications.config.map((notification) => {
-    finalConfig.notifications.map((notification) => {
-      n[notification.name] = notification;
-    });
-    finalConfig.notificationsObj = n;
+    fullRawConfig = replacedContent;
   }
+
+  finalConfig = JSON.parse(fullRawConfig);
+  const n = {};
+  finalConfig.notifications.map((notification) => {
+    n[notification.name] = notification;
+  });
+  finalConfig.notificationsObj = n;
 
   return { isConfigValid, configDetails: finalConfig };
 }
 
-export async function readAndParseConfigs() {
-  if (!fs.existsSync(".\\configs\\general.yaml")) {
-    isConfigValid = false;
-    logger.error(".\\configs\\general.yaml not found");
+function checkConfigFilesArePresent(configsFolder: string) {
+  if (!fs.existsSync(`${configsFolder}\\general.yaml`)) {
+    logger.error(`${configsFolder}\\general.yaml not found`);
+    return false;
   }
 
-  if (!fs.existsSync(".\\configs\\qlik.yaml")) {
-    isConfigValid = false;
-    logger.error("configs\\qlik.yaml not found");
+  if (!fs.existsSync(`${configsFolder}\\qlik.yaml`)) {
+    logger.error(`${configsFolder}\\qlik.yaml not found`);
+    return false;
   }
 
-  if (!fs.existsSync(".\\configs\\notifications.yaml")) {
-    isConfigValid = false;
-    logger.error("configs\\notifications.yaml not found");
+  if (!fs.existsSync(`${configsFolder}\\notifications.yaml`)) {
+    logger.error(`${configsFolder}\\notifications.yaml not found`);
+    return false;
   }
 
+  return true;
+}
+
+export async function readAndParseConfigs(configsFolder: string) {
   //TODO: allow notifications to be specified in multiple files
   // const notificationsFiles = fs.readdirSync(".\\configs").filter((f) => {
   //   const a = new RegExp(/^notifications(.*).yaml/gi);
@@ -161,17 +142,14 @@ export async function readAndParseConfigs() {
   //   logger.error("No notifications files were found in configs folder");
   // }
 
-  if (!isConfigValid) return;
-
   const [general, qlik, notifications] = await Promise.all([
-    loadConfigFile<GeneralConfig>("general"),
-    loadConfigFile<QlikConfig>("qlik"),
-    loadConfigFile<Notifications>("notifications"),
+    loadConfigFile<GeneralConfig>("general", configsFolder),
+    loadConfigFile<QlikConfig>("qlik", configsFolder),
+    loadConfigFile<Notifications>("notifications", configsFolder),
   ]);
 
   if (!general.valid || !qlik.valid || !notifications.valid) {
-    isConfigValid = false;
-    return;
+    return { general: undefined, qlik: undefined, notifications: undefined };
   }
 
   notifications.config = notifications.config.map((n) => {
@@ -190,12 +168,17 @@ export async function readAndParseConfigs() {
   };
 }
 
-async function loadConfigFile<T>(configType: string): Promise<{
+async function loadConfigFile<T>(
+  configType: string,
+  configsFolder: string,
+): Promise<{
   config: T;
   configRaw: string;
   valid: boolean;
 }> {
-  const configRaw = fs.readFileSync(`./configs/${configType}.yaml`).toString();
+  const configRaw = fs
+    .readFileSync(`${configsFolder}/${configType}.yaml`)
+    .toString();
   const config = yamlLoad(configRaw) as T;
   const configSchema = JSON.parse(
     fs.readFileSync(`./schemas/${configType}.json`).toString(),
@@ -204,7 +187,6 @@ async function loadConfigFile<T>(configType: string): Promise<{
   const validate: ValidateFunction<unknown> = ajv.compile(configSchema);
   const valid = validate(config);
   if (!valid) {
-    isConfigValid = false;
     const validationErrorsString = validate.errors
       .map((e) => e.message)
       .join(", ");
@@ -275,11 +257,14 @@ function checkMissingEnvironment(
     .filter((b1) => b1 != true);
 
   if (missingEnv.length > 0) {
-    isConfigValid = false;
     logger.error(
       `Defined Qlik environment(s) are missing: ${missingEnv.join(", ")}`,
     );
+
+    return false;
   }
+
+  return true;
 }
 
 // duplicated notifications IDs are not allowed
@@ -299,11 +284,13 @@ function checkDuplicateNotificationNames(notificationsConfig: Notifications) {
   });
 
   if (duplicateId.length > 0) {
-    isConfigValid = false;
     logger.error(
       `Found duplicated notification names: ${duplicateId.join(", ")}`,
     );
+    return false;
   }
+
+  return true;
 }
 
 // remove disabled notifications and callbacks
@@ -337,4 +324,71 @@ function removeDisabledNotifications(notificationsConfig: Notifications) {
   notifications = notifications.filter((n) => n.callbacks.length > 0);
 
   return notifications;
+}
+
+function replaceConfigVariables(fullRawConfig: string, varsFiles: string[]) {
+  let finalConfig = {} as Config;
+
+  // get the variables from the config
+  const configVariables = fullRawConfig
+    .match(/(?<!\$)(\${)(.*?)(?=})/g)
+    .map((v) => v.substring(2));
+
+  let varValues = {};
+  let varMissing = [];
+
+  // load all variable files
+  varsFiles.map((v) => {
+    const a = varLoader({
+      sources: {
+        file: v,
+      },
+      ignore: ["TODAY", "GUID", "NOW", "NOW_SPLIT", "RANDOM"],
+      variables: configVariables,
+    });
+
+    varValues = { ...varValues, ...a.values };
+    Object.keys(a.values).map((v) => {
+      if (varMissing.includes(v)) {
+        const index = varMissing.findIndex((e) => e == v);
+        if (index > -1) varMissing.splice(index, 1);
+      }
+    });
+  });
+
+  if (varMissing.length > 0) {
+    logger.error(
+      `Missing variable(s) value: ${varMissing.map((v) => v).join(", ")}`,
+    );
+
+    return false;
+  }
+
+  fullRawConfig = replaceVariables(fullRawConfig, varValues)
+    .replace(/\\\\/g, "/")
+    .replace(/\\/g, "/");
+
+  return fullRawConfig;
+}
+
+function checkVariablesFilesExists(varsFiles: string[]) {
+  // check if the variables file(s) exists before processing
+  const varsFilesExistsCheck = varsFiles
+    .map((v) => {
+      if (!fs.existsSync(v)) {
+        const index = varsFiles.findIndex((e) => e == v);
+        if (index > -1) varsFiles.splice(index, 1);
+        logger.error(`Variables files defined but do not exists: ${v}`);
+
+        return false;
+      }
+
+      return true;
+    })
+    .filter((v) => v == false);
+
+  // if at least one of the variables file is missing then we have to exit
+  if (varsFilesExistsCheck.length > 0) return false;
+
+  return true;
 }

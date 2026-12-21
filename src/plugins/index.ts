@@ -1,0 +1,160 @@
+import { existsSync } from "fs";
+import winston from "winston";
+
+import {
+  logger,
+  createPluginLogger,
+  fileTransport,
+  logLevels,
+} from "../lib/logger";
+import * as httpPlugin from "./http";
+import * as echoPlugin from "./echo";
+import * as fileStorage from "./fileStorage";
+
+import { Plugin, PluginLogger, Plugins } from "../interfaces/interfaces";
+import { GeneralConfig15 } from "../interfaces/general";
+
+let pluginLoggers: PluginLogger = {};
+let plugins: Plugins = {};
+
+function loadBuiltinPlugins(builtInPlugins: GeneralConfig15) {
+  // http plugin
+  if (builtInPlugins.http == true) {
+    const httpLogLevel = logLevels["http"] || logLevels.plugins;
+
+    // clear the existing logger (if exists)
+    if (pluginLoggers["http"]) pluginLoggers["http"].close();
+
+    pluginLoggers["http"] = createPluginLogger("http", httpLogLevel);
+    plugins["http"] = httpPlugin.implementation;
+
+    logger.info(
+      `Built-in plugin "http" loaded with log level "${httpLogLevel}"`,
+    );
+  } else {
+    logger.debug(`Built-in plugin "http" is disabled`);
+  }
+
+  // echo plugin
+  if (builtInPlugins.echo == true) {
+    const echoLogLevel = logLevels["echo"] || logLevels.plugins;
+
+    // clear the existing logger (if exists)
+    if (pluginLoggers["echo"]) pluginLoggers["echo"].close();
+    pluginLoggers["echo"] = createPluginLogger("echo", echoLogLevel);
+    plugins["echo"] = echoPlugin.implementation;
+
+    logger.info(
+      `Built-in plugin "echo" loaded with log level "${echoLogLevel}"`,
+    );
+  } else {
+    logger.debug(`Built-in plugin "echo" is disabled`);
+  }
+
+  // file store plugin
+  if (builtInPlugins.file == true) {
+    const fileLogLevel = logLevels["file"] || logLevels.plugins;
+
+    // clear the existing logger (if exists)
+    if (pluginLoggers["file"]) pluginLoggers["file"].close();
+    pluginLoggers["file"] = createPluginLogger("file", fileLogLevel);
+    plugins["file"] = fileStorage.implementation;
+
+    logger.info(
+      `Built-in plugin "file" loaded  with log level "${fileLogLevel}"`,
+    );
+  } else {
+    logger.debug(`Built-in plugin "file" is disabled`);
+  }
+}
+
+async function loadExternalPlugins(pluginsConfig: string[]) {
+  const pluginLoadedStatus = await Promise.all(
+    pluginsConfig.map(async (plugin) => {
+      try {
+        if (!existsSync(plugin)) {
+          logger.error(`Plugin implementation not found at "${plugin}" `);
+          return false;
+        }
+
+        const p: Plugin = await import(`file:///${plugin}`);
+
+        if (!p.meta) {
+          logger.error(
+            `Plugin meta property not exported. Loading plugin from ${plugin}`,
+          );
+          return false;
+        }
+
+        if (!p.meta.name) {
+          logger.error(
+            `Plugin "meta.name" property not defined. Loading plugin from ${plugin}`,
+          );
+          return false;
+        }
+
+        const logLevel = logLevels[p.meta.name] || logLevels.plugins;
+
+        plugins[p.meta.name] = p.implementation;
+
+        // clear the existing logger (if exists)
+        if (pluginLoggers[p.meta.name]) pluginLoggers[p.meta.name].close();
+        const localLogger = winston.createLogger({
+          transports: [new winston.transports.Console(), fileTransport],
+          levels: winston.config.syslog.levels,
+          level: logLevel,
+          format: winston.format.combine(
+            winston.format.timestamp(),
+            winston.format.printf(({ timestamp, level, message, service }) => {
+              return `${timestamp}\t${level.toUpperCase()}\t${service}\t${message}`;
+            }),
+          ),
+          defaultMeta: {
+            service: p.meta.name,
+          },
+        });
+
+        logger.info(
+          `External plugin "${
+            p.meta.name
+          }" loaded from "${plugin}" with meta ${JSON.stringify(
+            p.meta,
+          )} and log level "${logLevel}"`,
+        );
+
+        pluginLoggers[p.meta.name] = localLogger;
+
+        return true;
+      } catch (e) {
+        logger.error(`Error while loading plugin from ${plugin}`);
+        logger.error(e);
+        return false;
+      }
+    }),
+  ).then((a) => a.filter((b) => b == false));
+
+  // if at least one external plugin failed to load
+  // then the whole operation should be flagged as failed
+  return pluginLoadedStatus.length > 0 ? false : true;
+}
+
+export async function loadPlugins(
+  builtInPlugins: GeneralConfig15,
+  pluginsConfig: string[],
+) {
+  loadBuiltinPlugins(builtInPlugins);
+
+  if (pluginsConfig && pluginsConfig.length > 0) {
+    try {
+      const allExternalPluginsLoaded = await loadExternalPlugins(pluginsConfig);
+      if (!allExternalPluginsLoaded)
+        throw new Error(
+          "At least one plugin failed to load. Review the previous log messages",
+        );
+    } catch (e) {
+      throw new Error(e.message);
+    }
+  }
+
+  return { pluginLoggers, plugins };
+}

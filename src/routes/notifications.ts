@@ -1,7 +1,6 @@
 import { readFileSync } from "fs";
 import { randomUUID } from "node:crypto";
 import querystring from "node:querystring";
-import winston from "winston";
 import WebSocket from "ws";
 import { v4 as uuidv4 } from "uuid";
 import express, { NextFunction, Request, Response } from "express";
@@ -9,7 +8,6 @@ import * as enigma from "enigma.js";
 import { QlikRepoApi } from "qlik-repo-api";
 import { docMixin } from "enigma-mixin";
 import {
-  Plugin,
   Notification,
   NotificationData,
   QlikComm,
@@ -20,40 +18,21 @@ import {
   DataAlertScalarCondition,
   DataAlertBookmarkApply,
   DataAlertListCondition,
+  Plugins,
+  PluginLogger,
 } from "../interfaces/interfaces";
 import * as enigmaSchema from "enigma.js/schemas/12.1657.0.json" assert { type: "json" };
 
-import {
-  logger,
-  createPluginLogger,
-  fileTransport,
-  logLevels,
-  qlikCommsLogger,
-} from "../lib/logger";
-import * as httpPlugin from "../plugins/http";
-import * as echoPlugin from "../plugins/echo";
-import * as fileStorage from "../plugins/fileStorage";
+import { logger, qlikCommsLogger } from "../lib/logger";
 import { App } from "qlik-repo-api/dist/App";
-import { GeneralConfig, GeneralConfig15 } from "../interfaces/general";
+import { GeneralConfig } from "../interfaces/general";
 
 let configGeneral = {} as GeneralConfig;
 let configNotifications = {} as { [k: string]: Notification };
 let repoClient = {} as { [k: string]: QlikRepoApi.client };
-let pluginsConfig: string[] = [];
-let pluginLoggers: {
-  [k: string]: winston.Logger;
-} = {};
-let plugins: {
-  [k: string]: (
-    c: any,
-    d: NotificationData,
-    logger: winston.Logger,
-  ) => Promise<any>;
-} = {};
-// let logLevel = logLevels;
+let plugins: Plugins;
+let pluginLoggers: PluginLogger;
 let environments = [] as unknown as QlikComm[];
-
-const notificationsRouter = express.Router();
 
 function checkWhitelisting(req: Request, res: Response, next: NextFunction) {
   const notificationId = querystring.unescape(req.params["notificationId"]);
@@ -149,7 +128,24 @@ function checkWhitelisting(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-function initRoutes() {
+export function initNotificationsRoutes(
+  notifications: {
+    [k: string]: Notification;
+  },
+  apiClient: { [k: string]: QlikRepoApi.client },
+  qlikEnvironments: QlikComm[],
+  generalConfig: GeneralConfig,
+  plugins1: Plugins,
+  pluginLoggers1: PluginLogger,
+) {
+  configNotifications = notifications;
+  repoClient = apiClient;
+  environments = qlikEnvironments;
+  configGeneral = generalConfig;
+  plugins = plugins1;
+  pluginLoggers = pluginLoggers1;
+  const notificationsRouter = express.Router();
+
   notificationsRouter.post(
     "/callback/:notificationId",
     checkWhitelisting,
@@ -194,149 +190,11 @@ function initRoutes() {
     },
   );
 
-  notificationsRouter.post("/health", async (_: Request, res: Response) => {
+  notificationsRouter.get("/health", async (_: Request, res: Response) => {
     res.status(200).send();
   });
-}
 
-export async function initNotifications(
-  notifications: {
-    [k: string]: Notification;
-  },
-  apiClient: { [k: string]: QlikRepoApi.client },
-  qlikEnvironments: QlikComm[],
-  // qlikHost: string,
-  generalConfig: GeneralConfig,
-  isReload: boolean,
-  builtInPlugins: GeneralConfig15,
-) {
-  configNotifications = notifications;
-  repoClient = apiClient;
-  pluginsConfig = generalConfig.plugins || [];
-  environments = qlikEnvironments;
-  configGeneral = generalConfig;
-  // if (generalLogLevel) logLevel = generalLogLevel;
-
-  // clear all existing (if any) loggers
-  Object.entries(pluginLoggers).map(([_, logger]) => {
-    logger.close();
-  });
-  pluginLoggers = {};
-  plugins = {};
-
-  await loadPlugins(builtInPlugins);
-
-  if (isReload == false) initRoutes();
-}
-
-function loadBuiltinPlugins(builtInPlugins: GeneralConfig15) {
-  // http plugin
-  if (builtInPlugins.http == true) {
-    const httpLogLevel = logLevels["http"] || logLevels.plugins;
-    pluginLoggers["http"] = createPluginLogger("http", httpLogLevel);
-    plugins["http"] = httpPlugin.implementation;
-
-    logger.info(
-      `Built-in plugin "http" loaded with log level "${httpLogLevel}"`,
-    );
-  } else {
-    logger.debug(`Built-in plugin "http" is disabled`);
-  }
-
-  // echo plugin
-  if (builtInPlugins.echo == true) {
-    const echoLogLevel = logLevels["echo"] || logLevels.plugins;
-    pluginLoggers["echo"] = createPluginLogger("echo", echoLogLevel);
-    plugins["echo"] = echoPlugin.implementation;
-
-    logger.info(
-      `Built-in plugin "echo" loaded with log level "${echoLogLevel}"`,
-    );
-  } else {
-    logger.debug(`Built-in plugin "echo" is disabled`);
-  }
-
-  // file store plugin
-  if (builtInPlugins.file == true) {
-    const fileLogLevel = logLevels["file"] || logLevels.plugins;
-    pluginLoggers["file"] = createPluginLogger("file", fileLogLevel);
-    plugins["file"] = fileStorage.implementation;
-
-    logger.info(
-      `Built-in plugin "file" loaded  with log level "${fileLogLevel}"`,
-    );
-  } else {
-    logger.debug(`Built-in plugin "file" is disabled`);
-  }
-}
-
-async function loadPlugins(builtInPlugins: GeneralConfig15) {
-  loadBuiltinPlugins(builtInPlugins);
-
-  if (pluginsConfig && pluginsConfig.length > 0) {
-    await Promise.all(
-      pluginsConfig.map(async (plugin) => {
-        try {
-          const p: Plugin = await import(`file:///${plugin}`);
-
-          if (!p.meta)
-            throw new Error(
-              `Plugin meta property not exported. Loading plugin from ${plugin}`,
-            );
-
-          if (!p.meta.name)
-            throw new Error(
-              `Plugin "meta.name" property not defined. Loading plugin from ${plugin}`,
-            );
-
-          // Duplicate plugins are not permitted
-          if (plugins[p.meta.name])
-            throw new Error(
-              `Plugin with name "${p.meta.name}" is already registered. Duplicate plugins are not allowed`,
-            );
-
-          if (plugins[p.meta.name])
-            throw new Error(
-              `Plugin with name "${p.meta.name}" already registered. Loading plugin from ${plugin}`,
-            );
-
-          plugins[p.meta.name] = p.implementation;
-
-          const logLevel = logLevels[p.meta.name] || logLevels.plugins;
-
-          const localLogger = winston.createLogger({
-            transports: [new winston.transports.Console(), fileTransport],
-            levels: winston.config.syslog.levels,
-            level: logLevel,
-            format: winston.format.combine(
-              winston.format.timestamp(),
-              winston.format.printf(
-                ({ timestamp, level, message, service }) => {
-                  return `${timestamp}\t${level.toUpperCase()}\t${service}\t${message}`;
-                },
-              ),
-            ),
-            defaultMeta: {
-              service: p.meta.name,
-            },
-          });
-
-          logger.info(
-            `External plugin "${
-              p.meta.name
-            }" loaded from "${plugin}" with meta ${JSON.stringify(
-              p.meta,
-            )} and log level "${logLevel}"`,
-          );
-
-          pluginLoggers[p.meta.name] = localLogger;
-        } catch (e) {
-          logger.error(`Error while loading plugin from ${plugin}`);
-          throw new Error(e);
-        }
-      }),
-    );
-  }
+  return notificationsRouter;
 }
 
 async function relay(b: NotificationData) {
@@ -352,7 +210,18 @@ async function relay(b: NotificationData) {
 
   return Promise.all(
     activeCallbacks.map((c: { type: string }) =>
-      plugins[c.type](c, b1, pluginLoggers[c.type]),
+      plugins[c.type](c, b1, pluginLoggers[c.type])
+        .then(() =>
+          pluginLoggers[c.type].info(
+            `Notification "${b1.config.nameOriginal}" processed. Received entities: ${b1.entities.map((e: any) => e.id).join(",")}`,
+          ),
+        )
+        .catch((e) => {
+          pluginLoggers[c.type].error(
+            `Error while processing "${b1.config.nameOriginal}". Received entities: ${b1.entities.map((e: any) => e.id).join(",")}`,
+          );
+          pluginLoggers[c.type].error(e);
+        }),
     ),
   ).catch((e) => {
     logger.error(e.message);
@@ -397,6 +266,7 @@ async function processDataAlertNotification(
   const engineUserConnections: {
     [user: string]: {
       conditions: DataAlertCondition[];
+      //@ts-ignore
       connection: enigmaJS.ISession;
     };
   } = {};
@@ -414,6 +284,7 @@ async function processDataAlertNotification(
       if (!engineUserConnections[user])
         engineUserConnections[user] = {
           conditions: [],
+          //@ts-ignore
           connection: {} as enigmaJS.ISession,
         };
 
@@ -428,6 +299,7 @@ async function processDataAlertNotification(
   Object.keys(engineUserConnections).map(async (user) => {
     const [userDir, userName] = user.split("\\");
 
+    //@ts-ignore
     const enigmaConfig: enigmaJS.IConfig = {
       Promise: Promise,
       schema: enigmaSchema,
@@ -449,6 +321,7 @@ async function processDataAlertNotification(
         }),
     };
 
+    // @ts-ignore
     const enigmaClass = (enigma as any).default as IEnigmaClass;
     const session = enigmaClass.create(enigmaConfig);
 
@@ -617,7 +490,7 @@ async function processRepoNotification(
         }
       }),
     )
-      .then((ent) => ent.map((e) => e.details))
+      .then((entity) => entity.map((e) => e.details))
       .catch((e) => {
         logger.error(e);
         return [];
@@ -946,5 +819,3 @@ function replaceSpecialVariables(configString: string): string {
 
   return configString;
 }
-
-export { notificationsRouter };

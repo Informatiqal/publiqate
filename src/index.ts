@@ -1,33 +1,30 @@
 import { parseArgs } from "node:util";
 import fs, { existsSync } from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-import express from "express";
+import express, { Router } from "express";
 import https, { Server } from "https";
 import { v4 as uuidv4 } from "uuid";
 import { readFileSync } from "fs";
 import { QlikRepoApi } from "qlik-repo-api";
 
-import { logger, flushLogs, setDefaultLevel, adminLogger } from "./lib/logger";
+import { logger, flushLogs, setDefaultLevel } from "./lib/logger";
 import { generalRouter } from "./routes/general";
-import { notificationsRouter, initNotifications } from "./routes/notifications";
+import { initNotificationsRoutes } from "./routes/notifications";
+import { loadPlugins } from "./plugins/index";
 
 import {
   BuiltInPlugins,
-  NotificationRepo,
-  Config,
   Notification,
+  PluginLogger,
+  Plugins,
+  RepoClients,
 } from "./interfaces/interfaces";
-// import { adminRouter } from "./routes/admin";
-// import { apiRouter, apiEmitter, setCookieSecret } from "./routes/api";
 import { loadConfig } from "./lib/config";
-import { GeneralConfig21 } from "./interfaces/general";
+import { GeneralConfig } from "./interfaces/general";
 import * as db from "./lib/store";
 import { IncomingMessage, ServerResponse } from "node:http";
+import { QlikConfig } from "./interfaces/qlik";
 
 process.setMaxListeners(100);
 
@@ -91,119 +88,31 @@ if (values["uuid"]) {
   process.exit(0);
 }
 
-const configsFolder = path.join(process.cwd(), ".\\configs");
-
-// let app = {} as express.Express;
 let server: Server<typeof IncomingMessage, typeof ServerResponse>;
-let configAll = {} as Config;
-let notifications = {} as { [k: string]: Notification };
-let repoClient = {} as { [k: string]: QlikRepoApi.client };
-let port = 0;
+const configsFolder = path.join(process.cwd(), ".\\configs");
+// let repoClient = {} as { [k: string]: QlikRepoApi.client };
 const builtInPlugins: BuiltInPlugins = {
   echo: true,
   http: true,
   file: true,
 };
 
-// apiEmitter.on("reloadConfig", async () => {
-//   logger.info("Reloading config started");
-//   notifications = {};
-//   let { configDetails } = await loadConfig(logger);
-//   configAll = configDetails;
-//   notifications = configDetails.notificationsObj;
-//   // if we need to change the log level
-//   setDefaultLevel(configAll.general.logLevel);
-//   await initNotifications(
-//     notifications,
-//     repoClient,
-//     configAll.qlik,
-//     configAll.general,
-//     true,
-//     { ...builtInPlugins, ...configAll.general.builtInPlugins },
-//   );
-//   // (re-)create repo clients in case of a new Qlik env added in the new config
-//   await prepareRepoClients();
-//   // (re-)create all available notifications
-//   await createQlikNotifications(port);
-//   logger.info("Reloading config finished");
-// });
-//
-// apiEmitter.on("deleteNotification", async (notificationId) => {
-//   try {
-//     const notification = notifications[notificationId];
-//
-//     if (notification) {
-//       const repo = repoClient[notification.environment];
-//
-//       await repo.notification
-//         .remove({
-//           handle: (notification as NotificationRepo).handle,
-//         })
-//         .then(() => {
-//           logger.info(
-//             `Notification "${notification.nameOriginal}" with handle ${(notification as NotificationRepo).handle} was de-registered`,
-//           );
-//
-//           // once the notification is removed from Qlik
-//           // then remove it from the list with the notifications as well
-//           delete notifications[notificationId];
-//
-//           db.removeHandle(notificationId);
-//         })
-//         .catch((e) => {
-//           logger.error(
-//             `Failed to de-register notification ${notificationId}. Error: ${e}`,
-//           );
-//         });
-//     } else {
-//       // just in case the handle is present in the DB
-//       try {
-//         db.removeHandle(notificationId);
-//       } catch (e) {}
-//     }
-//   } catch (e) {
-//     logger.error(e);
-//   }
-// });
+async function prepareRepoClients(qlikEnv: QlikConfig) {
+  const repoClient: RepoClients = {};
 
-async function reloadQlikConfigs() {
-  logger.info("Reloading config started");
-  notifications = {};
-  let { configDetails } = await loadConfig(logger);
-  configAll = configDetails;
-  notifications = configDetails.notificationsObj;
-  // if we need to change the log level
-  setDefaultLevel(configAll.general.logLevel);
-  await initNotifications(
-    notifications,
-    repoClient,
-    configAll.qlik,
-    configAll.general,
-    true,
-    { ...builtInPlugins, ...configAll.general.builtInPlugins },
-  );
-  // (re-)create repo clients in case of a new Qlik env added in the new config
-  await prepareRepoClients();
-  await testRepoClients();
-  // (re-)create all available notifications
-  await createQlikNotifications(port);
-  logger.info("Reloading config finished");
-}
-
-async function prepareRepoClients() {
-  configAll.qlik.map((q) => {
+  qlikEnv.map((q) => {
     if (!existsSync(`${q.certs}\\client.pem`)) {
-      logger.crit(
+      logger.error(
         `Certificate not found for ${q.name} at "${q.certs}\\client.pem"`,
       );
-      process.exit(1);
+      throw new Error("Certificate not found");
     }
 
     if (!existsSync(`${q.certs}\\client_key.pem`)) {
-      logger.crit(
-        `Certificate not found for ${q.name} at "${q.certs}\\client_key.pem"`,
+      logger.error(
+        `Certificate key not found for ${q.name} at "${q.certs}\\client_key.pem"`,
       );
-      process.exit(1);
+      throw new Error("Certificate key not found");
     }
 
     const cert = readFileSync(`${q.certs}\\client.pem`);
@@ -233,31 +142,42 @@ async function prepareRepoClients() {
       `Repo client created for environment "${q.name}" for host "${q.host}"`,
     );
   });
+
+  return repoClient;
 }
 
-async function testRepoClients() {
-  await Promise.all(
-    Object.keys(repoClient).map(async (r) => {
-      const about = await repoClient[r].about.get().catch((e) => {
-        logger.crit(`Error connecting to "${r}: ${e.message}`);
-        process.exit(1);
+async function testRepoClients(repoClients: RepoClients) {
+  const testResults = await Promise.all(
+    Object.keys(repoClients).map(async (r) => {
+      const about = await repoClients[r].about.get().catch((e) => {
+        logger.error(`Error connecting to "${r}: ${e.message}`);
+        return false;
       });
 
       if (!about.hasOwnProperty("buildVersion")) {
-        logger.crit(
+        logger.error(
           `Response received from "${r} but "buildVersion" property was not found`,
         );
-        process.exit(1);
+        return false;
       }
 
       logger.info(
         `Connection established to ${r}. Received build version ${about.buildVersion}`,
       );
+      return true;
     }),
-  );
+  ).then((t) => t.filter((t1) => t1 == false));
+
+  if (testResults.length > 0) return false;
+
+  return true;
 }
 
-async function createQlikNotifications(port: number) {
+async function createQlikNotifications(
+  configGeneral: GeneralConfig,
+  notifications: { [k: string]: Notification },
+  repoClients: RepoClients,
+) {
   const changeTypes = {
     undefined: 0,
     add: 1,
@@ -290,10 +210,10 @@ async function createQlikNotifications(port: number) {
     "DataAlert",
   ];
 
-  const callbackURLProtocol = configAll.general.certs ? "https" : "http";
-  const callbackBaseURL = `${callbackURLProtocol}://${configAll.general.uri}:${port}`;
+  const callbackURLProtocol = configGeneral.certs ? "https" : "http";
+  const callbackBaseURL = `${callbackURLProtocol}://${configGeneral.uri}:${configGeneral.port}`;
 
-  await Promise.all(
+  const r = await Promise.all(
     Object.entries(notifications).map(([id, notification]) => {
       if (!notificationTypes.includes(notification.type))
         throw new Error(
@@ -336,7 +256,7 @@ async function createQlikNotifications(port: number) {
       if (notification.filter) notificationData["filter"] = notification.filter;
 
       return (
-        repoClient[notification.environment].notification
+        repoClients[notification.environment].notification
           // have to ignore that one. The DataAlert is not valid Repo value
           // its replaced with App above anyway
           //@ts-ignore
@@ -347,116 +267,127 @@ async function createQlikNotifications(port: number) {
             logger.info(
               `Notification "${notification.nameOriginal}" registered with Qlik handle: ${e}`,
             );
+            return true;
           })
           .catch((e) => {
-            logger.crit(
+            logger.error(
               `Error while creating notification "${notification.nameOriginal}"`,
             );
-            logger.crit(`${e.message}`);
-            process.exit(1);
+            logger.error(`${e.message}`);
+            return false;
           })
       );
     }),
-  );
+  ).then((b) => b.filter((b1) => b1 == false));
+
+  return r.length > 0 ? false : true;
 }
 
-async function run(configsFolder: string) {
-  if (!existsSync(configsFolder)) {
-    logger.crit(`Error accessing configs folder: ${configsFolder}`);
-    process.exit(1);
+async function run(isRestart: boolean) {
+  let { configDetails, isConfigValid } = await loadConfig(
+    logger,
+    configsFolder,
+  );
+  if (!isConfigValid) {
+    if (!isRestart) {
+      process.exit(1);
+    } else {
+      logger.error("Restart aborted. Configs validation has failed");
+      return;
+    }
   }
 
   await db.init(configsFolder);
-
-  // let configDetails = await prepareAndValidateConfig(logger);
-  let { configDetails, isConfigValid } = await loadConfig(logger);
-  if (!isConfigValid) {
-    throw new Error("Exiting due to config load/validation issue(s)");
-  }
-
-  configAll = configDetails;
-
   logger.info("Config files were read and validated successfully");
 
-  notifications = configAll.notificationsObj;
+  setDefaultLevel(configDetails.general.logLevel);
 
-  setDefaultLevel(configAll.general.logLevel);
-
-  port = configAll.general.port;
-
-  await prepareRepoClients();
-  await testRepoClients();
-
-  await initNotifications(
-    notifications,
-    repoClient,
-    configAll.qlik,
-    configAll.general,
-    false,
-    { ...builtInPlugins, ...configAll.general.builtInPlugins },
-  );
-
-  await createQlikNotifications(port);
-
-  startWebServer(port);
-
-  logger.info("Startup process completed");
-
-  let debounceTimer = null;
-
-  fs.watch(
-    configsFolder,
-    {
-      recursive: false,
-    },
-    (eventType, fileName) => {
-      if (!fileName) return;
-
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(async () => {
-        if (eventType == "change") {
-          logger.info(`Detected config change - ${fileName}`);
-          await reloadQlikConfigs();
-          await reStart();
-          //           if (fileName == "qlik.yaml" || fileName == "notifications.yaml") {
-          // reloadQlikConfigs();
-          //           }
-          //
-          //           if (fileName == "general.yaml") {
-          //             await reStart();
-          //           }
-        }
-      }, 100);
-    },
-  );
-
-  logger.info(
-    `Started watching "${configsFolder}" folder for config files changes`,
-  );
-}
-
-async function reStart() {
-  let { configDetails, isConfigValid } = await loadConfig(logger);
-  if (!isConfigValid) {
-    throw new Error("Exiting due to config load/validation issue(s)");
+  let repoClients = {} as RepoClients;
+  try {
+    repoClients = await prepareRepoClients(configDetails.qlik);
+  } catch (e) {
+    if (!isRestart) {
+      process.exit(1);
+    } else {
+      logger.error(
+        "Restart aborted during preparation of the repository clients",
+      );
+      return;
+    }
   }
 
-  logger.info("Config files were read and validated successfully");
+  const testResult = await testRepoClients(repoClients);
+  if (!testResult) {
+    if (!isRestart) {
+      process.exit(1);
+    } else {
+      logger.error("Restart aborted during repository client test phase");
+      return;
+    }
+  }
 
-  setDefaultLevel(configAll.general.logLevel);
+  let pluginsData = {} as { plugins: Plugins; pluginLoggers: PluginLogger };
 
-  port = configDetails.general.port;
+  try {
+    pluginsData = await loadPlugins(
+      {
+        ...builtInPlugins,
+        ...configDetails.general.builtInPlugins,
+      },
+      configDetails.general.plugins || [],
+    );
+  } catch (e) {
+    logger.error(e);
+    if (!isRestart) {
+      process.exit(1);
+    } else {
+      logger.error("Restart aborted during plugin loading phase");
+      return;
+    }
+  }
 
-  server.closeIdleConnections();
-  server.closeAllConnections();
+  const notificationsRouter = initNotificationsRoutes(
+    configDetails.notificationsObj,
+    repoClients,
+    configDetails.qlik,
+    configDetails.general,
+    pluginsData.plugins,
+    pluginsData.pluginLoggers,
+  );
+  logger.info("/notifications routes initialized");
 
-  server.close(() => {
-    console.log("Server closed. Restarting...");
-    startWebServer(port);
-  });
+  const createNotificationsResult = await createQlikNotifications(
+    configDetails.general,
+    configDetails.notificationsObj,
+    repoClients,
+  );
+  if (!createNotificationsResult) {
+    if (!isRestart) {
+      process.exit(1);
+    } else {
+      logger.error("Restart aborted during notification creation phase");
+      return;
+    }
+  }
+
+  if (server) {
+    server.closeIdleConnections();
+    server.closeAllConnections();
+
+    server.close(() => {
+      console.log("Server closed. Restarting...");
+      startWebServer(
+        configDetails.general.port,
+        isRestart,
+        notificationsRouter,
+      );
+    });
+  } else {
+    startWebServer(configDetails.general.port, isRestart, notificationsRouter);
+  }
 }
 
-function createApp() {
+function createApp(notificationsRouter: Router) {
   const appInstance = express();
   appInstance.use(express.urlencoded({ extended: true }));
   appInstance.use(express.json());
@@ -475,8 +406,12 @@ function createApp() {
   return appInstance;
 }
 
-function startWebServer(port: number) {
-    const app = createApp();
+function startWebServer(
+  port: number,
+  isRestart: boolean,
+  notificationsRouter: Router,
+) {
+  const app = createApp(notificationsRouter);
 
   logger.info("Starting core web server ...");
 
@@ -514,56 +449,39 @@ function startWebServer(port: number) {
   //@ts-ignore
   server = app.listen(port, () => {
     logger.info(`Core web server is running on port ${port}`);
+    if (!isRestart) {
+      logger.info("Startup process completed");
+    } else {
+      logger.info("Restart completed");
+    }
   });
-
-  // if (configAll.general.admin !== false) {
-  // try {
-  // adminLogger.info("Starting admin web server ...");
-  // Admin https server below
-  // const adminApp = express();
-  // adminApp.use(express.urlencoded({ extended: true }));
-  // adminApp.use(express.json());
-  // adminApp.use("/static", express.static(path.join(__dirname, "./static")));
-  // adminApp.use("/admin", adminRouter);
-  // adminApp.use("/api", apiRouter);
-
-  // setCookieSecret((configAll.general.admin as GeneralConfig21).cookie);
-
-  //       const adminPort =
-  //         (configAll.general.admin as GeneralConfig21).port || 8099;
-  //
-  //       const adminPrivateKey = fs.readFileSync(
-  //         `${(configAll.general.admin as GeneralConfig21).certs}/key.pem`,
-  //         "utf8",
-  //       );
-  //       const adminCertificate = fs.readFileSync(
-  //         `${(configAll.general.admin as GeneralConfig21).certs}/cert.pem`,
-  //         "utf8",
-  //       );
-  //       const httpsAdminServer = https.createServer(
-  //         {
-  //           key: adminPrivateKey,
-  //           cert: adminCertificate,
-  //         },
-  //         adminApp,
-  //       );
-  //
-  //       adminLogger.debug(
-  //         `Admin Certificates loaded from ${(configAll.general.admin as GeneralConfig21).certs}`,
-  //       );
-  //
-  //       httpsAdminServer.listen(adminPort, () => {
-  //         adminLogger.info(
-  //           `Admin HTTPS web server is running on port ${adminPort}`,
-  //         );
-  //       });
-  //     } catch (e) {
-  //       adminLogger.error("Admin UI and API failed to load");
-  //       adminLogger.error(e);
-  //     }
-  // } else {
-  //   adminLogger.info("Admin UI and API endpoints are disabled in the config");
-  // }
 }
 
-run(configsFolder);
+run(false).then(() => {
+  let debounceTimer: NodeJS.Timeout = null;
+
+  fs.watch(
+    configsFolder,
+    {
+      recursive: false,
+    },
+    (eventType, fileName) => {
+      if (!fileName) return;
+      const configNames = ["general.yaml", "notifications.yaml", "qlik.yaml"];
+
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(async () => {
+        if (eventType == "change") {
+          if (configNames.includes(fileName)) {
+            logger.info(`Detected config change - ${fileName}`);
+            run(true);
+          }
+        }
+      }, 100);
+    },
+  );
+
+  logger.info(
+    `Started watching "${configsFolder}" folder for config files changes`,
+  );
+});
