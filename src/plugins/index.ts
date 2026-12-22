@@ -12,12 +12,12 @@ import * as echoPlugin from "./echo";
 import * as fileStorage from "./fileStorage";
 
 import { Plugin, PluginLogger, Plugins } from "../interfaces/interfaces";
-import { GeneralConfig15 } from "../interfaces/general";
+import { GeneralConfig16 } from "../interfaces/general";
 
 let pluginLoggers: PluginLogger = {};
 let plugins: Plugins = {};
 
-function loadBuiltinPlugins(builtInPlugins: GeneralConfig15) {
+function loadBuiltinPlugins(builtInPlugins: GeneralConfig16) {
   // http plugin
   if (builtInPlugins.http == true) {
     const httpLogLevel = logLevels["http"] || logLevels.plugins;
@@ -139,7 +139,7 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
 }
 
 export async function loadPlugins(
-  builtInPlugins: GeneralConfig15,
+  builtInPlugins: GeneralConfig16,
   pluginsConfig: string[],
 ) {
   loadBuiltinPlugins(builtInPlugins);

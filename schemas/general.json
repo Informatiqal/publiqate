@@ -10,6 +10,9 @@
     "uri": {
       "type": "string"
     },
+    "allowRestart": {
+      "type": "boolean"
+    },
     "certs": {
       "type": "string"
     },

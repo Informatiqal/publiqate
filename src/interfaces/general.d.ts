@@ -7,45 +7,46 @@
 
 export type GeneralConfig1 = number;
 export type GeneralConfig2 = string;
-export type GeneralConfig3 = string;
-export type GeneralConfig4 = GeneralConfig5 | GeneralConfig6;
-export type GeneralConfig5 = "debug" | "info" | "error";
-export type GeneralConfig7 = "debug" | "info" | "error";
+export type GeneralConfig3 = boolean;
+export type GeneralConfig4 = string;
+export type GeneralConfig5 = GeneralConfig6 | GeneralConfig7;
+export type GeneralConfig6 = "debug" | "info" | "error";
 export type GeneralConfig8 = "debug" | "info" | "error";
 export type GeneralConfig9 = "debug" | "info" | "error";
 export type GeneralConfig10 = "debug" | "info" | "error";
-export type GeneralConfig11 = GeneralConfig12 | GeneralConfig13;
+export type GeneralConfig11 = "debug" | "info" | "error";
+export type GeneralConfig12 = GeneralConfig13 | GeneralConfig14;
 /**
  * Location to file where secrets are stored
  */
-export type GeneralConfig12 = string;
+export type GeneralConfig13 = string;
 /**
  * Location to file where secrets are stored
  */
-export type GeneralConfig14 = string;
+export type GeneralConfig15 = string;
 /**
  * Locations of files where the variables are stored. Files are loaded in order of appearance. In case of variable specified in multiple files then the last variable occurrence becomes the active one
  */
-export type GeneralConfig13 = GeneralConfig14[];
-export type GeneralConfig16 = boolean;
+export type GeneralConfig14 = GeneralConfig15[];
 export type GeneralConfig17 = boolean;
 export type GeneralConfig18 = boolean;
 export type GeneralConfig19 = boolean;
-export type GeneralConfig20 = GeneralConfig21 | GeneralConfig27;
-export type GeneralConfig23 = string;
+export type GeneralConfig20 = boolean;
+export type GeneralConfig21 = GeneralConfig22 | GeneralConfig28;
 export type GeneralConfig24 = string;
 export type GeneralConfig25 = string;
-export type GeneralConfig26 = number;
-export type GeneralConfig27 = boolean;
-export type GeneralConfig29 = string;
-export type GeneralConfig28 = GeneralConfig29[];
-export type GeneralConfig31 = boolean;
+export type GeneralConfig26 = string;
+export type GeneralConfig27 = number;
+export type GeneralConfig28 = boolean;
+export type GeneralConfig30 = string;
+export type GeneralConfig29 = GeneralConfig30[];
 export type GeneralConfig32 = boolean;
+export type GeneralConfig33 = boolean;
 /**
  * Basic regex to allow urls only (to avoid any further issues as earlier as possible)
  */
-export type GeneralConfig34 = string;
-export type GeneralConfig33 = GeneralConfig34[];
+export type GeneralConfig35 = string;
+export type GeneralConfig34 = GeneralConfig35[];
 
 /**
  * Publiqate config JSON schema (@informatiqal)
@@ -53,40 +54,41 @@ export type GeneralConfig33 = GeneralConfig34[];
 export interface GeneralConfig {
   port: GeneralConfig1;
   uri: GeneralConfig2;
-  certs?: GeneralConfig3;
-  logLevel?: GeneralConfig4;
-  vars?: GeneralConfig11;
-  builtInPlugins?: GeneralConfig15;
-  deregisterMissing?: GeneralConfig19;
-  admin: GeneralConfig20;
-  plugins?: GeneralConfig28;
-  notifications?: GeneralConfig30;
+  allowRestart?: GeneralConfig3;
+  certs?: GeneralConfig4;
+  logLevel?: GeneralConfig5;
+  vars?: GeneralConfig12;
+  builtInPlugins?: GeneralConfig16;
+  deregisterMissing?: GeneralConfig20;
+  admin?: GeneralConfig21;
+  plugins?: GeneralConfig29;
+  notifications?: GeneralConfig31;
   [k: string]: unknown;
 }
-export interface GeneralConfig6 {
-  core: GeneralConfig7;
-  admin?: GeneralConfig8;
-  qlik?: GeneralConfig9;
-  [k: string]: GeneralConfig10;
+export interface GeneralConfig7 {
+  core: GeneralConfig8;
+  admin?: GeneralConfig9;
+  qlik?: GeneralConfig10;
+  [k: string]: GeneralConfig11 | GeneralConfig8 | GeneralConfig9 | GeneralConfig10 | undefined;
 }
-export interface GeneralConfig15 {
-  echo?: GeneralConfig16;
-  http?: GeneralConfig17;
-  file?: GeneralConfig18;
+export interface GeneralConfig16 {
+  echo?: GeneralConfig17;
+  http?: GeneralConfig18;
+  file?: GeneralConfig19;
   [k: string]: unknown;
-}
-export interface GeneralConfig21 {
-  cookie: GeneralConfig22;
-  certs: GeneralConfig25;
-  port?: GeneralConfig26;
 }
 export interface GeneralConfig22 {
-  name: GeneralConfig23;
-  value: GeneralConfig24;
+  cookie: GeneralConfig23;
+  certs: GeneralConfig26;
+  port?: GeneralConfig27;
+}
+export interface GeneralConfig23 {
+  name: GeneralConfig24;
+  value: GeneralConfig25;
   [k: string]: unknown;
 }
-export interface GeneralConfig30 {
-  getEntityDetails?: GeneralConfig31;
-  disableCors?: GeneralConfig32;
-  whitelist?: GeneralConfig33;
+export interface GeneralConfig31 {
+  getEntityDetails?: GeneralConfig32;
+  disableCors?: GeneralConfig33;
+  whitelist?: GeneralConfig34;
 }

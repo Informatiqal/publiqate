@@ -96,6 +96,7 @@ const builtInPlugins: BuiltInPlugins = {
   http: true,
   file: true,
 };
+let allowRestart = undefined;
 
 async function prepareRepoClients(qlikEnv: QlikConfig) {
   const repoClient: RepoClients = {};
@@ -215,16 +216,20 @@ async function createQlikNotifications(
 
   const r = await Promise.all(
     Object.entries(notifications).map(([id, notification]) => {
-      if (!notificationTypes.includes(notification.type))
-        throw new Error(
+      if (!notificationTypes.includes(notification.type)) {
+        logger.error(
           `Notification type "${notification.type}" is not valid value`,
         );
+        return false;
+      }
 
       if (notification.type != "DataAlert") {
-        if (!changeTypes[notification.changeType.toLowerCase()])
-          throw new Error(
+        if (!changeTypes[notification.changeType.toLowerCase()]) {
+          logger.error(
             `changeType "${notification.changeType}" is not valid value`,
           );
+          return false;
+        }
       }
 
       const notificationData = {
@@ -244,10 +249,12 @@ async function createQlikNotifications(
         notificationData.changetype =
           changeTypes[notification.changeType.toLowerCase()];
       } else {
-        if (!notification.hasOwnProperty("filter"))
-          logger.crit(
+        if (!notification.hasOwnProperty("filter")) {
+          logger.error(
             `DataAlert notification should have filter property. Notification ID: ${notification.nameOriginal}`,
           );
+          return false;
+        }
 
         notificationData.name = "App";
         notificationData.changetype = "2";
@@ -295,12 +302,16 @@ async function run(isRestart: boolean) {
       logger.error("Restart aborted. Configs validation has failed");
       return;
     }
+  } else {
+    logger.info("Config files were read and validated successfully");
   }
 
-  await db.init(configsFolder);
-  logger.info("Config files were read and validated successfully");
-
-  setDefaultLevel(configDetails.general.logLevel);
+  if (allowRestart == undefined) {
+    logger.info(
+      "allowRestart property not found in the general config. Default it to false",
+    );
+    allowRestart = configDetails.general.allowRestart;
+  }
 
   let repoClients = {} as RepoClients;
   try {
@@ -327,7 +338,6 @@ async function run(isRestart: boolean) {
   }
 
   let pluginsData = {} as { plugins: Plugins; pluginLoggers: PluginLogger };
-
   try {
     pluginsData = await loadPlugins(
       {
@@ -346,6 +356,7 @@ async function run(isRestart: boolean) {
     }
   }
 
+  await db.init(configsFolder);
   const notificationsRouter = initNotificationsRoutes(
     configDetails.notificationsObj,
     repoClients,
@@ -366,7 +377,6 @@ async function run(isRestart: boolean) {
       process.exit(1);
     } else {
       logger.error("Restart aborted during notification creation phase");
-      return;
     }
   }
 
@@ -375,7 +385,7 @@ async function run(isRestart: boolean) {
     server.closeAllConnections();
 
     server.close(() => {
-      console.log("Server closed. Restarting...");
+      console.log("Server closed. Re-creating...");
       startWebServer(
         configDetails.general.port,
         isRestart,
@@ -385,6 +395,8 @@ async function run(isRestart: boolean) {
   } else {
     startWebServer(configDetails.general.port, isRestart, notificationsRouter);
   }
+
+  setDefaultLevel(configDetails.general.logLevel);
 }
 
 function createApp(notificationsRouter: Router) {
@@ -460,28 +472,34 @@ function startWebServer(
 run(false).then(() => {
   let debounceTimer: NodeJS.Timeout = null;
 
-  fs.watch(
-    configsFolder,
-    {
-      recursive: false,
-    },
-    (eventType, fileName) => {
-      if (!fileName) return;
-      const configNames = ["general.yaml", "notifications.yaml", "qlik.yaml"];
+  if (allowRestart == true) {
+    fs.watch(
+      configsFolder,
+      {
+        recursive: false,
+      },
+      (eventType, fileName) => {
+        if (!fileName) return;
+        const configNames = ["general.yaml", "notifications.yaml", "qlik.yaml"];
 
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(async () => {
-        if (eventType == "change") {
-          if (configNames.includes(fileName)) {
-            logger.info(`Detected config change - ${fileName}`);
-            run(true);
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(async () => {
+          if (eventType == "change") {
+            if (configNames.includes(fileName)) {
+              logger.info(`Detected config change - ${fileName}`);
+              run(true);
+            }
           }
-        }
-      }, 100);
-    },
-  );
+        }, 100);
+      },
+    );
 
-  logger.info(
-    `Started watching "${configsFolder}" folder for config files changes`,
-  );
+    logger.info(
+      `Started watching "${configsFolder}" folder for config files changes`,
+    );
+  } else {
+    logger.info(
+      `On-the-fly restart functionality is disabled. Changes in config files wont have an effect until manual restart`,
+    );
+  }
 });

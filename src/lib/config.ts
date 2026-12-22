@@ -5,9 +5,9 @@ import ajvErrors from "ajv-errors";
 import Ajv, { ValidateFunction } from "ajv";
 
 import { Config, Notifications } from "../interfaces/interfaces";
-import { config, Logger } from "winston";
+import { Logger } from "winston";
 import { QlikConfig } from "../interfaces/qlik";
-import { GeneralConfig, GeneralConfig30 } from "../interfaces/general";
+import { GeneralConfig, GeneralConfig31 } from "../interfaces/general";
 
 let logger = {} as Logger;
 
@@ -57,6 +57,9 @@ export async function loadConfig(
       ...configs.general.config.notifications,
     },
   );
+
+  if (!configs.general.config.hasOwnProperty("allowRestart"))
+    configs.general.config["allowRestart"] = false;
 
   isConfigValid = checkDuplicateNotificationNames(configs.notifications.config);
   if (!isConfigValid) return { isConfigValid, configDetails: {} as Config };
@@ -200,7 +203,7 @@ async function loadConfigFile<T>(
 
 function setNotificationsDefaultOptions(
   notificationConfig: Notifications,
-  globalOptions: GeneralConfig30,
+  globalOptions: GeneralConfig31,
 ) {
   const defaultNotificationOptions = {
     ...{

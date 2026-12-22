@@ -38,7 +38,7 @@ export interface GeneralConfig1 {
   uri: string;
   certs: string;
   logLevel: LogLevels;
-
+  allowRestart?: boolean;
   // vars?: string | string[];
   vars?: string;
   admin:
