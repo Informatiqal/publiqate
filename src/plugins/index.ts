@@ -77,7 +77,9 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
           return false;
         }
 
-        const p: Plugin = await import(`file:///${plugin}`);
+        const p: Plugin = await import(
+          `file:///${plugin}?version="${+Number(new Date())}`
+        );
 
         if (!p.meta) {
           logger.error(

@@ -313,6 +313,25 @@ async function run(isRestart: boolean) {
     allowRestart = configDetails.general.allowRestart;
   }
 
+  let pluginsData = {} as { plugins: Plugins; pluginLoggers: PluginLogger };
+  try {
+    pluginsData = await loadPlugins(
+      {
+        ...builtInPlugins,
+        ...configDetails.general.builtInPlugins,
+      },
+      configDetails.general.plugins || [],
+    );
+  } catch (e) {
+    logger.error(e);
+    if (!isRestart) {
+      process.exit(1);
+    } else {
+      logger.error("Restart aborted during plugin loading phase");
+      return;
+    }
+  }
+
   let repoClients = {} as RepoClients;
   try {
     repoClients = await prepareRepoClients(configDetails.qlik);
@@ -333,25 +352,6 @@ async function run(isRestart: boolean) {
       process.exit(1);
     } else {
       logger.error("Restart aborted during repository client test phase");
-      return;
-    }
-  }
-
-  let pluginsData = {} as { plugins: Plugins; pluginLoggers: PluginLogger };
-  try {
-    pluginsData = await loadPlugins(
-      {
-        ...builtInPlugins,
-        ...configDetails.general.builtInPlugins,
-      },
-      configDetails.general.plugins || [],
-    );
-  } catch (e) {
-    logger.error(e);
-    if (!isRestart) {
-      process.exit(1);
-    } else {
-      logger.error("Restart aborted during plugin loading phase");
       return;
     }
   }
@@ -385,7 +385,7 @@ async function run(isRestart: boolean) {
     server.closeAllConnections();
 
     server.close(() => {
-      console.log("Server closed. Re-creating...");
+      logger.info("Web server closed. Re-creating...");
       startWebServer(
         configDetails.general.port,
         isRestart,
