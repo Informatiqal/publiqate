@@ -175,11 +175,8 @@ export interface Plugin {
     description?: string;
     name: string;
   };
-  implementation: (
-    c: any,
-    d: NotificationData,
-    logger: winston.Logger,
-  ) => Promise<any>;
+  implementation: (c: any, d: NotificationData) => Promise<any>;
+  init: (logger: winston.Logger) => Promise<any>;
 }
 
 export interface Callback {

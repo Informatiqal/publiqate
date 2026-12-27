@@ -3,16 +3,17 @@ import fetch from "node-fetch";
 import { Callback, NotificationData } from "../interfaces/interfaces";
 import { Logger } from "winston";
 
+let pluginLogger: Logger;
+
 export const meta = {
   author: "Informatiqal",
   version: "0.1.0",
-  name: "http"
+  name: "http",
 };
 
 export async function implementation(
   c: Callback,
   notification: NotificationData,
-  logger: Logger
 ) {
   const n = JSON.parse(JSON.stringify(notification));
   delete n.config.callback;
@@ -39,15 +40,15 @@ export async function implementation(
         // to avoid sending any sensitive data
         delete n.config.callback;
 
-        logger.debug(
+        pluginLogger.debug(
           JSON.stringify({
             response,
             ...n,
-          })
+          }),
         );
       })
       .catch((e) => {
-        logger.error(e);
+        pluginLogger.error(e);
       });
   }
 
@@ -72,15 +73,19 @@ export async function implementation(
         // to avoid sending any sensitive data
         delete n.config.callback;
 
-        logger.debug(
+        pluginLogger.debug(
           JSON.stringify({
             response,
             ...n,
-          })
+          }),
         );
       })
       .catch((e) => {
-        logger.error(e);
+        pluginLogger.error(e);
       });
   }
+}
+
+export async function init(logger: Logger) {
+  pluginLogger = logger;
 }

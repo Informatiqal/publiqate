@@ -69,6 +69,9 @@ function loadBuiltinPlugins(builtInPlugins: GeneralConfig16) {
 }
 
 async function loadExternalPlugins(pluginsConfig: string[]) {
+  const externalPlugins = {} as Plugins;
+  const externalPluginsLoggers = {} as PluginLogger;
+
   const pluginLoadedStatus = await Promise.all(
     pluginsConfig.map(async (plugin) => {
       try {
@@ -88,6 +91,20 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
           return false;
         }
 
+        if (!p.init) {
+          logger.error(
+            `Plugin init function not exported or do not exists. Loading plugin from ${plugin}`,
+          );
+          return false;
+        }
+
+        if (!p.implementation) {
+          logger.error(
+            `Plugin implementation function not exported or do not exists. Loading plugin from ${plugin}`,
+          );
+          return false;
+        }
+
         if (!p.meta.name) {
           logger.error(
             `Plugin "meta.name" property not defined. Loading plugin from ${plugin}`,
@@ -95,12 +112,15 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
           return false;
         }
 
+        if (externalPlugins[p.meta.name]) {
+          logger.error(`Duplicate plugin name: ${p.meta.name}`);
+          return false;
+        }
+
         const logLevel = logLevels[p.meta.name] || logLevels.plugins;
 
-        plugins[p.meta.name] = p.implementation;
+        externalPlugins[p.meta.name] = p.implementation;
 
-        // clear the existing logger (if exists)
-        if (pluginLoggers[p.meta.name]) pluginLoggers[p.meta.name].close();
         const localLogger = winston.createLogger({
           transports: [new winston.transports.Console(), fileTransport],
           levels: winston.config.syslog.levels,
@@ -124,9 +144,21 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
           )} and log level "${logLevel}"`,
         );
 
-        pluginLoggers[p.meta.name] = localLogger;
+        externalPluginsLoggers[p.meta.name] = localLogger;
 
-        return true;
+        const initResult = await p
+          .init(externalPluginsLoggers[p.meta.name])
+          .then(() => {
+            return true;
+          })
+          .catch((e) => {
+            logger.error(
+              `Error while init ${p.meta.name} plugin: ${e.message}`,
+            );
+            return false;
+          });
+
+        return initResult;
       } catch (e) {
         logger.error(`Error while loading plugin from ${plugin}`);
         logger.error(e);
@@ -137,7 +169,17 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
 
   // if at least one external plugin failed to load
   // then the whole operation should be flagged as failed
-  return pluginLoadedStatus.length > 0 ? false : true;
+  if (pluginLoadedStatus.length > 0) return false;
+
+  // clear all existing logger
+  Object.keys(pluginLoggers).map((p) => {
+    pluginLoggers[p].close();
+  });
+
+  plugins = { ...externalPlugins };
+  pluginLoggers = { ...externalPluginsLoggers };
+
+  return true;
 }
 
 export async function loadPlugins(

@@ -3,6 +3,8 @@ import winston from "winston";
 import fs from "fs";
 import path from "path";
 
+let pluginLogger: winston.Logger;
+
 export const meta = {
   author: "Informatiqal",
   version: "0.1.0",
@@ -12,7 +14,6 @@ export const meta = {
 export async function implementation(
   c: Callback,
   notification: NotificationData,
-  logger: winston.Logger,
 ) {
   try {
     const n = JSON.parse(JSON.stringify(notification));
@@ -23,6 +24,10 @@ export async function implementation(
 
     fs.appendFileSync(c.details.path, `${JSON.stringify(n)}\n`);
   } catch (e) {
-    logger.error(e.message);
+    pluginLogger.error(e.message);
   }
+}
+
+export async function init(logger: winston.Logger) {
+  pluginLogger = logger;
 }
