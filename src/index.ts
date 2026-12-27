@@ -306,12 +306,15 @@ async function run(isRestart: boolean) {
     logger.info("Config files were read and validated successfully");
   }
 
-  if (allowRestart == undefined) {
+  if (!configDetails.general.hasOwnProperty("allowRestart")) {
     logger.info(
       "allowRestart property not found in the general config. Default it to false",
     );
+    allowRestart = false;
+  } else {
     allowRestart = configDetails.general.allowRestart;
   }
+  setDefaultLevel(configDetails.general.logLevel);
 
   let pluginsData = {} as { plugins: Plugins; pluginLoggers: PluginLogger };
   try {
@@ -365,7 +368,7 @@ async function run(isRestart: boolean) {
     pluginsData.plugins,
     pluginsData.pluginLoggers,
   );
-  logger.info("/notifications routes initialized");
+  logger.info("Notifications routes initialized");
 
   const createNotificationsResult = await createQlikNotifications(
     configDetails.general,
@@ -395,8 +398,6 @@ async function run(isRestart: boolean) {
   } else {
     startWebServer(configDetails.general.port, isRestart, notificationsRouter);
   }
-
-  setDefaultLevel(configDetails.general.logLevel);
 }
 
 function createApp(notificationsRouter: Router) {
@@ -414,6 +415,7 @@ function createApp(notificationsRouter: Router) {
   appInstance.all(/(.*)/, (_, res) => {
     res.status(404).send();
   });
+  logger.info("Health, about and notifications routes were attached");
 
   return appInstance;
 }
@@ -425,42 +427,9 @@ function startWebServer(
 ) {
   const app = createApp(notificationsRouter);
 
-  logger.info("Starting core web server ...");
-
-  // if certs config property exists then start HTTPS server
-  // else start HTTP server
-  //   if (configAll.general.certs) {
-  //     const privateKey = fs.readFileSync(
-  //       `${configAll.general.certs}/key.pem`,
-  //       "utf8",
-  //     );
-  //     const certificate = fs.readFileSync(
-  //       `${configAll.general.certs}/cert.pem`,
-  //       "utf8",
-  //     );
-  //     server = https.createServer(
-  //       {
-  //         key: privateKey,
-  //         cert: certificate,
-  //       },
-  //       app,
-  //     );
-  //
-  //     logger.debug(`Certificates loaded from ${configAll.general.certs}`);
-  //
-  //     server.listen(port, () => {
-  //       logger.info(`Core web server is running on port ${port} -> HTTPS`);
-  //     });
-  //   } else {
-  //     //@ts-ignore
-  //     server = app.listen(port, () => {
-  //       logger.info(`Core web server is running on port ${port}`);
-  //     });
-  //   }
-
   //@ts-ignore
   server = app.listen(port, () => {
-    logger.info(`Core web server is running on port ${port}`);
+    logger.info(`Web server is running on port ${port}`);
     if (!isRestart) {
       logger.info("Startup process completed");
     } else {
