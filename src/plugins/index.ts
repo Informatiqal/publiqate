@@ -17,16 +17,19 @@ import { GeneralConfig16 } from "../interfaces/general";
 let pluginLoggers: PluginLogger = {};
 let plugins: Plugins = {};
 
+let builtinLoggers: PluginLogger = {};
+let builtinPlugins: Plugins = {};
+
+let externalLoggers: PluginLogger = {};
+let externalPlugins: Plugins = {};
+
 function loadBuiltinPlugins(builtInPlugins: GeneralConfig16) {
   // http plugin
   if (builtInPlugins.http == true) {
     const httpLogLevel = logLevels["http"] || logLevels.plugins;
 
-    // clear the existing logger (if exists)
-    if (pluginLoggers["http"]) pluginLoggers["http"].close();
-
-    pluginLoggers["http"] = createPluginLogger("http", httpLogLevel);
-    plugins["http"] = httpPlugin.implementation;
+    builtinLoggers["http"] = createPluginLogger("http", httpLogLevel);
+    builtinPlugins["http"] = httpPlugin.implementation;
 
     logger.info(
       `Built-in plugin "http" loaded with log level "${httpLogLevel}"`,
@@ -39,10 +42,8 @@ function loadBuiltinPlugins(builtInPlugins: GeneralConfig16) {
   if (builtInPlugins.echo == true) {
     const echoLogLevel = logLevels["echo"] || logLevels.plugins;
 
-    // clear the existing logger (if exists)
-    if (pluginLoggers["echo"]) pluginLoggers["echo"].close();
-    pluginLoggers["echo"] = createPluginLogger("echo", echoLogLevel);
-    plugins["echo"] = echoPlugin.implementation;
+    builtinLoggers["echo"] = createPluginLogger("echo", echoLogLevel);
+    builtinPlugins["echo"] = echoPlugin.implementation;
 
     logger.info(
       `Built-in plugin "echo" loaded with log level "${echoLogLevel}"`,
@@ -55,10 +56,8 @@ function loadBuiltinPlugins(builtInPlugins: GeneralConfig16) {
   if (builtInPlugins.file == true) {
     const fileLogLevel = logLevels["file"] || logLevels.plugins;
 
-    // clear the existing logger (if exists)
-    if (pluginLoggers["file"]) pluginLoggers["file"].close();
-    pluginLoggers["file"] = createPluginLogger("file", fileLogLevel);
-    plugins["file"] = fileStorage.implementation;
+    builtinLoggers["file"] = createPluginLogger("file", fileLogLevel);
+    builtinPlugins["file"] = fileStorage.implementation;
 
     logger.info(
       `Built-in plugin "file" loaded  with log level "${fileLogLevel}"`,
@@ -69,8 +68,7 @@ function loadBuiltinPlugins(builtInPlugins: GeneralConfig16) {
 }
 
 async function loadExternalPlugins(pluginsConfig: string[]) {
-  const externalPlugins = {} as Plugins;
-  const externalPluginsLoggers = {} as PluginLogger;
+  const externalLocalPlugins = {} as Plugins;
 
   const pluginLoadedStatus = await Promise.all(
     pluginsConfig.map(async (plugin) => {
@@ -112,13 +110,14 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
           return false;
         }
 
-        if (externalPlugins[p.meta.name]) {
+        if (externalLocalPlugins[p.meta.name]) {
           logger.error(`Duplicate plugin name: ${p.meta.name}`);
           return false;
         }
 
         const logLevel = logLevels[p.meta.name] || logLevels.plugins;
 
+        externalLocalPlugins[p.meta.name] = {} as any;
         externalPlugins[p.meta.name] = p.implementation;
 
         const localLogger = winston.createLogger({
@@ -144,10 +143,10 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
           )} and log level "${logLevel}"`,
         );
 
-        externalPluginsLoggers[p.meta.name] = localLogger;
+        externalLoggers[p.meta.name] = localLogger;
 
         const initResult = await p
-          .init(externalPluginsLoggers[p.meta.name])
+          .init(externalLoggers[p.meta.name])
           .then(() => {
             return true;
           })
@@ -171,14 +170,6 @@ async function loadExternalPlugins(pluginsConfig: string[]) {
   // then the whole operation should be flagged as failed
   if (pluginLoadedStatus.length > 0) return false;
 
-  // clear all existing logger
-  Object.keys(pluginLoggers).map((p) => {
-    pluginLoggers[p].close();
-  });
-
-  plugins = { ...externalPlugins };
-  pluginLoggers = { ...externalPluginsLoggers };
-
   return true;
 }
 
@@ -186,6 +177,26 @@ export async function loadPlugins(
   builtInPlugins: GeneralConfig16,
   pluginsConfig: string[],
 ) {
+  builtinPlugins = {};
+  externalPlugins = {};
+
+  // clear the existing logger
+  if (pluginLoggers["file"]) pluginLoggers["file"].close();
+  if (builtinLoggers["file"]) builtinLoggers["file"].close();
+  if (pluginLoggers["echo"]) pluginLoggers["echo"].close();
+  if (builtinLoggers["echo"]) builtinLoggers["echo"].close();
+  if (pluginLoggers["http"]) pluginLoggers["http"].close();
+  if (builtinLoggers["http"]) builtinLoggers["http"].close();
+
+  // clear all existing external plugins loggers
+  Object.keys(externalLoggers).map((p) => {
+    if (externalLoggers[p]) externalLoggers[p].close();
+    if (pluginLoggers[p]) pluginLoggers[p].close();
+  });
+
+  builtinLoggers = {};
+  externalLoggers = {};
+
   loadBuiltinPlugins(builtInPlugins);
 
   if (pluginsConfig && pluginsConfig.length > 0) {
@@ -199,6 +210,9 @@ export async function loadPlugins(
       throw new Error(e.message);
     }
   }
+
+  plugins = { ...builtinPlugins, ...externalPlugins };
+  pluginLoggers = { ...builtinLoggers, ...externalLoggers };
 
   return { pluginLoggers, plugins };
 }
